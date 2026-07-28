@@ -17,22 +17,58 @@ export function useMusic() {
   return ctx;
 }
 
+const TARGET_VOLUME = 0.45;
+
 export function MusicProvider({ children }: { children: React.ReactNode }) {
   const howlRef = useRef<Howl | null>(null);
   const [playing, setPlaying] = useState(false);
   const [available, setAvailable] = useState(true);
+  // once the person deliberately pauses, stop trying to auto-start again
+  const pausedByUser = useRef(false);
 
   useEffect(() => {
+    // Browsers block sound until the page has been interacted with, so we
+    // try to start immediately and — if that's refused — start on the very
+    // first touch, click, key press or scroll instead.
+    const unlockEvents = ["pointerdown", "touchstart", "keydown", "scroll", "click"];
+    let cleanedUp = false;
+
+    const removeUnlockListeners = () => {
+      unlockEvents.forEach((e) => window.removeEventListener(e, tryStart));
+    };
+
+    function tryStart() {
+      const howl = howlRef.current;
+      if (!howl || cleanedUp || pausedByUser.current) return;
+      if (howl.playing()) return;
+      howl.play();
+    }
+
     const howl = new Howl({
       src: [music.src],
       loop: true,
-      volume: 0.45,
+      volume: 0,
       html5: true,
       onloaderror: () => setAvailable(false),
-      onplayerror: () => setAvailable(false),
+      onplay: () => {
+        setPlaying(true);
+        removeUnlockListeners();
+        // gentle fade-in so it never startles
+        howl.fade(howl.volume(), TARGET_VOLUME, 2500);
+      },
+      onpause: () => setPlaying(false),
+      onstop: () => setPlaying(false),
     });
     howlRef.current = howl;
+
+    tryStart();
+    unlockEvents.forEach((e) =>
+      window.addEventListener(e, tryStart, { passive: true })
+    );
+
     return () => {
+      cleanedUp = true;
+      removeUnlockListeners();
       howl.unload();
     };
   }, []);
@@ -40,14 +76,18 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   function toggle() {
     const howl = howlRef.current;
     if (!howl || !available) return;
-    if (playing) {
+    if (howl.playing()) {
+      pausedByUser.current = true;
       howl.pause();
-      setPlaying(false);
     } else {
+      pausedByUser.current = false;
       howl.play();
-      setPlaying(true);
     }
   }
 
-  return <MusicContext.Provider value={{ playing, available, toggle }}>{children}</MusicContext.Provider>;
+  return (
+    <MusicContext.Provider value={{ playing, available, toggle }}>
+      {children}
+    </MusicContext.Provider>
+  );
 }
