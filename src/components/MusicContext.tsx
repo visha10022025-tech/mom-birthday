@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Howl } from "howler";
+import { Howl, Howler } from "howler";
 import { music } from "@/content/content";
 
 type MusicContextValue = {
@@ -23,24 +23,32 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   const howlRef = useRef<Howl | null>(null);
   const [playing, setPlaying] = useState(false);
   const [available, setAvailable] = useState(true);
-  // once the person deliberately pauses, stop trying to auto-start again
+  // once she deliberately pauses, stop trying to auto-start again
   const pausedByUser = useRef(false);
 
   useEffect(() => {
-    // Browsers block sound until the page has been interacted with, so we
-    // try to start immediately and — if that's refused — start on the very
-    // first touch, click, key press or scroll instead.
-    const unlockEvents = ["pointerdown", "touchstart", "keydown", "scroll", "click"];
+    // Browsers refuse to play sound until the page has been genuinely
+    // interacted with. So: try immediately, and if that's blocked, start on
+    // the very first real touch / click / key / scroll instead. The listeners
+    // stay attached until playback is actually confirmed.
+    const unlockEvents = ["pointerdown", "touchstart", "touchend", "keydown", "click", "scroll"];
     let cleanedUp = false;
 
-    const removeUnlockListeners = () => {
+    function removeUnlockListeners() {
       unlockEvents.forEach((e) => window.removeEventListener(e, tryStart));
-    };
+    }
 
     function tryStart() {
       const howl = howlRef.current;
       if (!howl || cleanedUp || pausedByUser.current) return;
       if (howl.playing()) return;
+
+      // Web Audio starts suspended under autoplay policy — resume it while we
+      // still have the user-gesture context, then play.
+      const ctx = Howler.ctx;
+      if (ctx && ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
       howl.play();
     }
 
@@ -48,12 +56,12 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       src: [music.src],
       loop: true,
       volume: 0,
-      html5: true,
+      preload: true,
       onloaderror: () => setAvailable(false),
       onplay: () => {
         setPlaying(true);
         removeUnlockListeners();
-        // gentle fade-in so it never startles
+        // gentle fade-in so it never startles her
         howl.fade(howl.volume(), TARGET_VOLUME, 2500);
       },
       onpause: () => setPlaying(false),
@@ -81,6 +89,9 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       howl.pause();
     } else {
       pausedByUser.current = false;
+      const ctx = Howler.ctx;
+      if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+      if (howl.volume() === 0) howl.volume(TARGET_VOLUME);
       howl.play();
     }
   }
